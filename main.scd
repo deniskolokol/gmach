@@ -35,22 +35,53 @@ ServerQuit.removeAll;
 
 // Global variables.
 ~out = 0;
-~path = PathName(thisProcess.nowExecutingPath).parentPath;
 
-// Routing
-~outDrums = 0;
+// Project parent path.
+~projectPath = PathName(thisProcess.nowExecutingPath).parentPath;
 
-// Additional buses for separate recording of drum elements
-~outRecHihat = 8;
-~outRecKick = 9;
-~outRecSnare = 10;
-~outRecTom = 11;
+
+// Accent pattern generator.
+~fillAccents = { |beats, clicks, accentOn|
+    // the param `accentOn` can be either:
+    // - an Integer indicating which click to accent (1-based index),
+    //   e.g. 1 for the first click, 2 for the second click, etc.
+    // - an Array of click indices to accent, e.g. [1, 3] for accents on the
+    //   first and third clicks.
+    //
+    // Returns an Array of 0s and 1s, where 1 indicates an accented click.
+    // Examples:
+    // - for 4 clicks per beat, accent on the first click: [1, 0, 0, 0]
+    // - for 4 clicks per beat, accent on the third click: [0, 0, 1, 0]
+    // Irregular accent patterns can be created by setting accentOn to an Array
+    // of click indices to accent, e.g. [1, 3] for accents on the first and
+    // third clicks - in this case the resulting pattern would be [1, 0, 1, 0]
+    // for 4 clicks per beat.
+    //
+    // Warning: invalid values (such as negative integers or values that exceed
+    // the number of clicks per beat) will result in no accents being applied.
+    var accents;
+    case 
+    { accentOn.isInteger and: { accentOn > 0 } } {
+        accents = Array.fill(beats, { |i|
+            Array.fill(clicks, { |j| if (accentOn == (j+1)) { 1 } { 0 }})
+        });
+    }
+    { accentOn.isArray } {
+        accents = Array.fill(beats, { |i|
+            Array.fill(clicks, { |j| if (accentOn.includes(j+1)) { 1 } { 0 }})
+        });
+    }
+ł    { "Invalid accentOn value. Must be a positive Integer or an Array of click indices.".postln; 
+      accents = Array.fill(beats, { |i| Array.fill(clicks, 0) }) // Default to no accents
+    };
+};
+
 
 // Global functions.
 ~makeBuffers = {
     "> Loading buffers...".post;
     ~buffers = Dictionary.new;
-    PathName(~path +/+ 'samples').entries.do {
+    PathName(~projectPath +/+ 'samples').entries.do {
         arg subfolder;
         ~buffers.add(
             subfolder.folderName.asSymbol -> Array.fill(
@@ -91,48 +122,10 @@ ServerQuit.removeAll;
 };
 
 ~makeEvents = {
-    // >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
-    // WARNING: this is temporary! after making selection of the drum set,
-    //          delete this and use ~makeBuffers
-    ~sampleDir = PathName.new("~/Data/Audio/in_pieces/Gmach/samples/");
-    ~bufRead = { |x|
-        var baseDir = PathName.new(
-            "~/Data/Audio/Drum samples/513TubeDrumHits_Wav_SP/Samples/"
-        );
-        Buffer.readChannel(s, (baseDir +/+ x).fullPath, channels:[0])
-    };
-    ~hat = { |n| ~bufRead.("Hats\ &\ Shakers" +/+ n)};
-    ~kck = { |n| ~bufRead.("Kicks" +/+ n)};
-    ~snr = { |n| ~bufRead.("Snares" +/+ n)};
-    ~clp = { |n| ~bufRead.("Claps" +/+ n)};
-    ~cym = { |n| ~bufRead.("Rides & Cymbals" +/+ n)};
-    ~tom = { |n| ~bufRead.("Toms" +/+ n)};
-    ~per = { |n| ~bufRead.("Percussion" +/+ n)};
-
-    // Some defaults:
-    // Hi Hat.
-    ~hihat = ~hat.("1_C6_Hat_SP.wav");
-
-    // Open hat.
-    ~ohat = ~hat.("1_C3_Hat_SP.wav");
-
-    // Snare.
-    ~snare = ~snr.("2_F#4_Snare_SP.wav");
-
-    // Kick.
-    ~kick = ~kck.("1_F5_Kick_SP.wav");
-
-    ~sli_hi_hat1 = ~hat.("2_E2_Hat_SP.wav");
-    ~sli_hi_hat2 = ~hat.("1_F3_Hat_SP.wav");
-    ~sli_hi_hat3 = ~hat.("1_G3_Hat_SP.wav");
-
-    ~snare_brush_hard = ~snr.("1_G#2_Snare_SP.wav");
-    ~snare_brush_echo = Buffer.readChannel(s, ~sampleDir +/+ "snare_brush_echo.wav", channels:[0]);
-    // >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
 
     // Tempo.
     ~bpm = 90;
-    ~tempo = TempoClock.new(~bpm/60).schedAbs(0, { ~tempo.beatsPerBar_(4) });
+    ~scheduler = TempoClock.new(~bpm/60).schedAbs(0, { ~scheduler.beatsPerBar_(4) });
     ~dur = 1/4;
 
     "> Preparing patterns...".post;
@@ -304,7 +297,7 @@ ServerQuit.removeAll;
     var buttons = List.new;
     var palette = QPalette.system;
 
-    ~win = Window.new("<new song>", Rect(0, 540, 807, 863), resizable: true);
+    ~win = Window.new("<new song>", Rect(0, 540, 807, 863), resizable: false);
     ~win.view.decorator = FlowLayout(~win.view.bounds, 5@5, 5@5);
     palette.setColor(Color(35, 36, 47), \window);
     ~win.view.palette = palette;
@@ -321,7 +314,7 @@ ServerQuit.removeAll;
                     buttons.do { |btn|
                         if (btn != bt) {btn.valueAction_(0)}
                     };
-                    ev[\patt].play(~tempo, quant: Quant(4));
+                    ev[\patt].play(~scheduler, quant: Quant(4));
                 } {
                     ev[\patt].stop;
                 }
@@ -339,6 +332,23 @@ ServerQuit.removeAll;
     };
     ~win.front;
 };
+
+
+// Load external file
+~loadExternal = { |path, descr=nil, autoSync=false|
+    postf("> Loading %... ", if(descr.notNil && {descr.notEmpty}) {descr} {path});
+    if (this.executeFile(path).isNil.not) {
+        "OK".postln;
+        if (autoSync) {
+            "[i] Server sync... ".post;
+            s.sync; // wait until all asynchronous tasks are finished
+            "OK".postln;
+        };
+    } {
+        postf("ERROR: Could not load %!\n", path);
+    };
+};
+
 
 ~cleanup = {
     "[i] Cleaning up".postln;
@@ -374,16 +384,15 @@ CmdPeriod.doOnce({
     postf("OK\n\n");
 });
 
+
 // Boot server
 s.waitForBoot({
     // wait until all asynchronous tasks are finished
     s.sync;
 
-    // TODO: Load here synths from another file!
-    "> Loading synth definitions...".post;
-    if (this.executeFile(~path +/+ "synths.scd").isNil.not) {
-        postf("OK\n\n")
-    };
+    // Load external files that does require server to be booted.
+    ~loadExternal.(~projectPath +/+ "synthdef.scd", "synth definitions", autoSync:true);
+    ~loadExternal.(~projectPath +/+ "patterns.scd", "event definitions", autoSync:true);
 
     // yes, again!
     s.sync;
@@ -433,7 +442,7 @@ MIDIClient.destinations.do(_.postln);
 // MIDI pattern to send note events to the Neutron.
 (
 ~bpm = 90;
-~tempo = TempoClock.new(~bpm/60).schedAbs(0, { ~tempo.beatsPerBar_(4) });
+~scheduler = TempoClock.new(~bpm/60).schedAbs(0, { ~scheduler.beatsPerBar_(4) });
 
 p = Pbind(
     // --- MIDI Specific Keys ---
@@ -454,7 +463,7 @@ p = Pbind(
     \dur, 0.25, // Duration between notes (quarter notes)
     \legato, 0.5, // Note length (0.5 = staccato, 1 = full duration)
     \amp, Pwhite(0.8, 1, inf) // Velocity (MIDI velocity mapped from amp)
-).play(~tempo, quant: Quant(4))
+).play(~scheduler, quant: Quant(4))
 )
 
 p.stop;
