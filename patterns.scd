@@ -87,9 +87,32 @@
         instrument: \bufplay,
         group: Pfunc({~mainGrp}),
         dur: Pseq(~baseQuant.reciprocal ! ~beatsPerBar, inf),
-        amp: Pseq([1, \, Pwhite(0.85, 1.0, 1), \], inf), // first beat is an accent
+        amp: Pseq([1, \, Pwhite(0.85, 1.0, 1), \], inf), // accent on the first beat
         out: Pfunc({~outDrums}),
         outRec: Pfunc({~outRecHihat})
+    );
+
+    // Merge with parameters if provided
+    if (params.notNil) {
+        baseEvent = baseEvent.putAll(params);
+    };
+
+    // Convert Event to array of key-value pairs for Pbind
+    baseEvent.asPairs.postln;
+};
+
+~tmplKick_4x4 = { |params|
+    // Warning: if kick is too loud, set its amplitude in the params (e.g. to
+    // 0.8) to leave some headroom for reverb and other effects.
+    var baseEvent = (
+        instrument: \bufplay,
+        buf: Pfunc({ ~kick }),
+        group: Pfunc({~mainGrp}),
+        dur: Pseq(~baseQuant.reciprocal ! ~beatsPerBar, inf),
+        amp: Pseq([1, Rest(), Rest(), Rest()], inf),
+        pan: 0, // kick is at dead center
+        out: Pfunc({~outDrums}),
+        outRec: Pfunc({~outRecKick})
     );
 
     // Merge with parameters if provided
@@ -108,6 +131,26 @@
     *~tmplHihat_4x4.((buf: Pfunc({ ~ohat }), pan: Pwhite(-0.7, -0.9, inf)))
 );
 
+~hihatOpen_support1_bar_4x4 = Pbind(
+    *~tmplHihat_4x4.((
+        buf: Pfunc({ ~hihat }),
+        amp: Pseq([Pwhite(0.85, 1.0, 1), Rest(), Rest(), Rest()], inf),
+        pan: Pwhite(-0.5, -0.6, inf)
+    ))
+);
+
+~hihatOpen_supportSliding_bar_4x4 = Pbind(
+    *~tmplHihat_4x4.((
+        buf: Pfunc({ [~sli_hi_hat1, ~sli_hi_hat2, ~sli_hi_hat3].choose }),
+        amp: Pseq([
+            Pseq((Rest() ! 7) ++ [Pxrand([0, Pwhite(0.2, 0.8, 1)], 1)], 1),
+            Pseq((Rest() ! 7) ++ [1], 1),
+        ], inf),
+        pan: Pwhite(-0.5, -0.6, inf)
+    ))
+);
+
+
 ~hihat_bar_8x8 = Pbind(
     // Place hihat hard Left
     *~tmplHihat_4x4.((
@@ -118,5 +161,26 @@
     ))
 );
 
+~kick_bar_4x4 = Pbind( *~tmplKick_4x4.());
 
+
+// Drum lines
+
+~evnts[\beat_intro_openHat_bar_4x4] = Pdef(\beat_intro_openHat_bar_4x4,
+    Ptpar([
+        0.0, ~hihatOpen_bar_4x4,
+        0.0, ~hihatOpen_support1_bar_4x4,
+        0.0, ~hihatOpen_supportSliding_bar_4x4,
+    ])
+);
+
+~evnts[\beat_intro_bar_4x4] = Pdef(\beat_intro_bar_4x4,
+    Ptpar([
+        0.0, ~hihatOpen_bar_4x4,
+        0.0, ~hihatOpen_support1_bar_4x4,
+        0.0, ~hihatOpen_supportSliding_bar_4x4,
+
+        0.0, ~kick_bar_4x4,
+    ])
+);
 )
